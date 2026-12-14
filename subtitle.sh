@@ -143,6 +143,24 @@ sys.stdout.write(fixed_root(pattern) + '\0')
 PY
 }
 
+missing_search_root() {
+    # Bash's -d alone cannot distinguish an absent show from a permission
+    # failure, a non-directory, or a stale symlink.
+    .venv/bin/python - "$1" <<'PY'
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    os.stat(path)
+except FileNotFoundError:
+    sys.exit(0 if not os.path.lexists(path) else 1)
+except OSError:
+    pass
+sys.exit(1)
+PY
+}
+
 declare -A seen=()
 result=0
 for pattern in "${patterns[@]}"; do
@@ -152,8 +170,12 @@ for pattern in "${patterns[@]}"; do
         continue
     fi
     if [[ ! -d $search_root ]]; then
-        printf 'Search directory does not exist: %s\n' "$search_root" >&2
-        result=2
+        if missing_search_root "$search_root"; then
+            printf 'No matches: search directory does not exist: %s\n' "$search_root"
+        else
+            printf 'Cannot search directory: %s\n' "$search_root" >&2
+            result=2
+        fi
         continue
     fi
     printf 'Searching %s\n' "$search_root"

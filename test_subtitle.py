@@ -179,6 +179,45 @@ class SubtitleTests(unittest.TestCase):
         args = self.transcriber_args(result)
         self.assertEqual([a[a.index('--video') + 1] for a in args], [str(self.video), str(other / 'two.mkv')])
 
+    def test_missing_search_root_and_zero_matches_are_successful(self):
+        patterns = self.cwd / 'patterns.txt'
+        missing = self.root / 'Removed Show'
+        patterns.write_text(f'{missing}/.*mkv\n{self.media}/nonexistent.*mkv\n')
+        result = self.run_script('--regex-file', extra=('patterns.txt',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'No matches: search directory does not exist: {missing}', result.stdout)
+        self.assertEqual(self.transcriber_args(result), [])
+
+    def test_missing_search_root_does_not_skip_other_patterns(self):
+        patterns = self.cwd / 'patterns.txt'
+        patterns.write_text(f'{self.root}/removed/.*mkv\n{self.media}/.*mkv\n')
+        result = self.run_script('--regex-file', extra=('patterns.txt',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.transcriber_args(result)), 1)
+
+    def test_invalid_search_root_is_not_treated_as_missing(self):
+        broken = self.root / 'broken'
+        broken.symlink_to(self.root / 'absent')
+        for path in (broken, self.video):
+            with self.subTest(path=path):
+                literal = str(path).replace('.', r'\.')
+                result = self.run_script(f'{literal}/.*mkv')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('Cannot search directory:', result.stderr)
+                self.assertEqual(self.transcriber_args(result), [])
+
+    def test_regex_traversal_and_transcription_errors_still_fail(self):
+        env = self.picker_env()
+        find = self.root / 'bin' / 'find'
+        find.write_text('#!/bin/sh\nexit 1\n')
+        find.chmod(0o755)
+        result = self.run_script(f'{self.media}/.*mkv', env_overrides=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.transcriber_args(result), [])
+        self.script.with_name('media_scribe.py').write_text('raise SystemExit(7)\n')
+        result = self.run_script(f'{self.media}/.*mkv')
+        self.assertEqual(result.returncode, 1, result.stderr)
+
     def test_invalid_file_pattern_prevents_all_work(self):
         patterns = self.cwd / 'patterns.txt'
         patterns.write_text(f'{self.media}/.*mkv\n[\n')
